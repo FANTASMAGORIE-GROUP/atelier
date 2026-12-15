@@ -45,15 +45,22 @@ export async function downloadCardFile(card: any) {
 
 export function FileCard({ card }: CardProps) {
   const { name, size, mime } = card.data;
+  const readOnly = useStore(s => s.readOnly);
   const url = useBlobUrl(card.data.blobId);
   const ext = (name || '').split('.').pop()?.toUpperCase().slice(0, 4) || 'FICHIER';
   const isAudio = mime?.startsWith('audio/');
   const isVideo = mime?.startsWith('video/');
   const canOpen = mime === 'application/pdf' || mime?.startsWith('text/');
+  const hideInfo = !!card.data.hideInfo && (isVideo || isAudio);
+  const toggle = (isVideo || isAudio) && !readOnly && (
+    <button className="icon-btn small file-info-toggle" data-nodrag title={hideInfo ? 'Afficher les infos du fichier' : "Masquer les infos (garder l'aperçu seulement)"}
+      onClick={() => { checkpoint(); updateData(card.id, { hideInfo: !hideInfo }, false); }}><Icon name={hideInfo ? 'eye' : 'close'} size={14} /></button>
+  );
   return (
-    <div className="card-pad file-card">
+    <div className={'card-pad file-card' + (hideInfo ? ' info-hidden' : '')}>
+      {toggle}
       {isVideo && url && <video src={url} controls preload="metadata" className="file-video" />}
-      <div className="file-row">
+      {!hideInfo && <div className="file-row">
         <div className="file-icon"><Icon name="file" size={30} /><span>{ext}</span></div>
         <div className="file-meta">
           <div className="file-name" title={name}>{name}</div>
@@ -63,7 +70,7 @@ export function FileCard({ card }: CardProps) {
           {canOpen && url && <a className="icon-btn" href={url} target="_blank" rel="noopener noreferrer" title="Ouvrir" data-nodrag><Icon name="eye" size={16} /></a>}
           <button className="icon-btn" title="Télécharger" data-nodrag onClick={() => downloadCardFile(card)}><Icon name="download" size={16} /></button>
         </div>
-      </div>
+      </div>}
       {isAudio && url && <audio src={url} controls preload="metadata" className="file-audio" />}
     </div>
   );
