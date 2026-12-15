@@ -424,7 +424,7 @@ export function restoreCard(id: string) {
   });
 }
 
-function collectDescendants(ids: string[], doc: Doc) {
+function collectDescendants(ids: string[], doc: Doc, skipTrashed = false) {
   const cardIds = new Set<string>();
   const boardIds = new Set<string>();
   const stack = [...ids];
@@ -432,7 +432,7 @@ function collectDescendants(ids: string[], doc: Doc) {
     const id = stack.pop()!;
     if (cardIds.has(id)) continue;
     const c = doc.cards[id];
-    if (!c) continue;
+    if (!c || (skipTrashed && c.trashed)) continue;
     cardIds.add(id);
     for (const k of Object.values(doc.cards)) if (k.parent === id) stack.push(k.id);
     if (c.type === 'board' && c.data.boardId && !boardIds.has(c.data.boardId)) {
@@ -468,7 +468,8 @@ export interface ClipPayload { cards: Card[]; boards: Board[]; roots: string[] }
 
 export function collectPayload(ids: string[]): ClipPayload {
   const s = get();
-  const { cardIds, boardIds } = collectDescendants(ids, s);
+  // les cartes à la corbeille ne sont jamais copiées (sinon elles réapparaissent en doublons)
+  const { cardIds, boardIds } = collectDescendants(ids, s, true);
   const lookup = (id: string) => s.cards[id];
   const cards = [...cardIds].map(id => {
     const c = JSON.parse(JSON.stringify(s.cards[id])) as Card;
