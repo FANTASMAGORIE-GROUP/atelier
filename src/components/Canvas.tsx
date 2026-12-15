@@ -352,7 +352,20 @@ export function Canvas() {
         }
       }
       const end = sess.end;
-      updateCard(sess.id, c => { c.data[end] = { cardId, x: Math.round(p.x), y: Math.round(p.y) }; }, false);
+      // Maj enfoncée : ligne bien droite (horizontale, verticale ou à 45°) par rapport à l'autre extrémité
+      let px = p.x, py = p.y, straight = false;
+      if (e.shiftKey) {
+        const ln = s.cards[sess.id];
+        const o = ln?.data[end === 'to' ? 'from' : 'to'];
+        let ox = o?.x, oy = o?.y;
+        if (o?.cardId) { const oc = s.cards[o.cardId]; if (oc) { const r = cardRect(oc); ox = r.x + r.w / 2; oy = r.y + r.h / 2; } }
+        if (ox != null && oy != null) {
+          const dx = p.x - ox, dy = p.y - oy, len = Math.hypot(dx, dy);
+          const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+          px = ox + Math.cos(ang) * len; py = oy + Math.sin(ang) * len; cardId = null; straight = true;
+        }
+      }
+      updateCard(sess.id, c => { c.data[end] = { cardId, x: Math.round(px), y: Math.round(py) }; if (straight) c.data.curve = { x: 0, y: 0 }; }, false);
       if (s.dropTarget !== cardId) set({ dropTarget: cardId });
       return;
     }
