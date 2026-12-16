@@ -29,6 +29,11 @@ function db(): Promise<Db> {
 }
 const secret = () => new TextEncoder().encode(process.env.SESSION_SECRET || 'dev-only-secret-change-me');
 const gclient = new OAuth2Client();
+// Comptes autorisés (variable ALLOWED_EMAILS, séparés par des virgules) ; vide = tout le monde
+const isAllowed = (address: string) => {
+  const list = (process.env.ALLOWED_EMAILS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+  return !list.length || list.includes(address.toLowerCase());
+};
 
 type User = { id: string; email: string; name: string; picture?: string };
 type Doc = { boards: Record<string, any>; cards: Record<string, any> };
@@ -69,7 +74,7 @@ function cookie(req: any, name: string) {
 async function currentUser(req: any): Promise<User | null> {
   const t = cookie(req, 'atl_s');
   if (!t) return null;
-  try { const { payload } = await jwtVerify(t, secret()); return payload.u as User; } catch { return null; }
+  try { const { payload } = await jwtVerify(t, secret()); const u = payload.u as User; return isAllowed(u.email) ? u : null; } catch { return null; }
 }
 const secure = () => (process.env.VERCEL ? '; Secure' : '');
 
@@ -195,6 +200,7 @@ export default async function handler(req: any, res: any) {
       const ticket = await gclient.verifyIdToken({ idToken: credential, audience: process.env.GOOGLE_CLIENT_ID });
       const p = ticket.getPayload();
       if (!p?.sub || !p.email_verified) return send(res, 401, { error: 'Compte Google non vérifié' });
+      if (!isAllowed(p.email!)) return send(res, 403, { error: "Ce compte Google n'est pas autorisé sur cet Atelier" });
       const u: User = { id: p.sub, email: p.email!.toLowerCase(), name: p.name || p.email!, picture: p.picture };
       await col(await db(), 'users').updateOne({ _id: u.id as any }, { $set: { ...u, lastLogin: new Date() } }, { upsert: true });
       const jwt = await new SignJWT({ u }).setProtectedHeader({ alg: 'HS256' }).setExpirationTime('30d').sign(secret());
