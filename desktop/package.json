@@ -44,6 +44,6 @@
       ],
       "artifactName": "Atelier-Mac.${ext}"
     },
-    "publish": { "provider": "github", "owner": "DImoussa", "repo": "atelier", "releaseType": "release" }
+    "publish": { "provider": "github", "owner": "FANTASMAGORIE-GROUP", "repo": "atelier", "releaseType": "release" }
   }
 }

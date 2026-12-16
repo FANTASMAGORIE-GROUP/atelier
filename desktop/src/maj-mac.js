@@ -13,7 +13,7 @@ const { execFile, spawn } = require('child_process');
 const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
 
-const DEPOT = 'DImoussa/atelier';
+const DEPOT = 'FANTASMAGORIE-GROUP/atelier';
 const DMG = 'Atelier-Mac.dmg';
 
 const lancer = (cmd, args) => new Promise((ok, ko) => {

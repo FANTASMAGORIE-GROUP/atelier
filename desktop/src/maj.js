@@ -8,7 +8,7 @@ const fs = require('fs');
 const { app, shell } = require('electron');
 const mac = require('./maj-mac');
 
-const DEPOT = 'DImoussa/atelier';
+const DEPOT = 'FANTASMAGORIE-GROUP/atelier';
 const DMG = `https://github.com/${DEPOT}/releases/latest/download/Atelier-Mac.dmg`;
 const SIX_HEURES = 6 * 3600 * 1000;
 const dossierMac = () => path.join(app.getPath('userData'), 'mise-a-jour');
