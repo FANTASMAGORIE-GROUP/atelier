@@ -174,10 +174,31 @@ function sharedChanges(owner: Doc, b: string, incoming: Doc, deleted: string[]) 
   const inc: Doc = { boards: {}, cards: {} };
   for (const [id, v] of Object.entries(incoming.boards || {})) inc.boards[back(id)] = { ...(v as any), id: back(id) };
   for (const c of Object.values(incoming.cards || {})) inc.cards[(c as any).id] = { ...(c as any), parent: back((c as any).parent) };
+  // Planches autorisées : calculées sur le document du PROPRIÉTAIRE seul (un invité ne peut pas s'ouvrir
+  // une autre planche en écrivant une carte qui pointe vers elle).
+  const allowed = subBoards(owner, b);
+  // Une carte qui existe déjà hors de la planche partagée ne peut pas être réécrite ni déplacée par l'invité.
+  for (const id of Object.keys(inc.cards)) {
+    const avant = owner.cards[id];
+    if (avant && !allowed.has(boardOf(avant, owner)) && !allowed.has(avant.parent)) delete inc.cards[id];
+  }
+  // Une carte « planche » ne peut viser qu'une planche autorisée ou une planche NOUVELLE (créée par l'invité).
+  for (const id of Object.keys(inc.cards)) {
+    const c = inc.cards[id], cible = c.type === 'board' ? c.data?.boardId : null;
+    if (cible && owner.boards[cible] && !allowed.has(cible)) delete inc.cards[id];
+  }
   const both: Doc = { boards: owner.boards, cards: { ...owner.cards, ...inc.cards } };
-  const allowed = subBoards(both, b);
-  for (const id of Object.keys(inc.cards)) { const c = inc.cards[id]; if (!allowed.has(boardOf(c, both)) && !allowed.has(c.parent)) delete inc.cards[id]; }
-  for (const id of Object.keys(inc.boards)) if (!allowed.has(id) || id === b) delete inc.boards[id];
+  const ok = new Set(allowed);
+  let grandit = true;
+  while (grandit) {
+    grandit = false;
+    for (const c of Object.values(inc.cards)) {
+      const cible = c.type === 'board' ? c.data?.boardId : null;
+      if (cible && !owner.boards[cible] && !ok.has(cible) && ok.has(boardOf(c, both))) { ok.add(cible); grandit = true; }
+    }
+  }
+  for (const id of Object.keys(inc.cards)) { const c = inc.cards[id]; if (!ok.has(boardOf(c, both)) && !ok.has(c.parent)) delete inc.cards[id]; }
+  for (const id of Object.keys(inc.boards)) if (!ok.has(id) || id === b) delete inc.boards[id];
   const inSub = extract(owner, b);
   const del = (deleted || []).filter(id => inSub.cards[id] && !incoming.cards?.[id]);
   return { cards: Object.values(inc.cards), boards: Object.values(inc.boards), del };
@@ -247,13 +268,25 @@ export default async function handler(req: any, res: any) {
       const id = url.searchParams.get('id') || '';
       const token = url.searchParams.get('t');
       let owner: string | null = null;
-      if (token) { const r = await loadShare(req, token); if ('error' in r) return send(res, r.error, {}); owner = r.sh.owner; }
+      if (token) {
+        const r = await loadShare(req, token); if ('error' in r) return send(res, r.error, {});
+        // Avec un lien de partage, seuls les fichiers utilisés dans la planche partagée sont servis.
+        const vue = extract(await loadFull(r.d, r.sh.owner), r.sh.board);
+        if (!id || !JSON.stringify(vue).includes(JSON.stringify(id))) return send(res, 404, {});
+        owner = r.sh.owner;
+      }
       else owner = (await currentUser(req))?.id || null;
       if (!owner) return send(res, 401, {});
       const b: any = await col(await db(), 'blobs').findOne({ _id: `${owner}:${id}` as any });
       if (!b) return send(res, 404, {});
       res.statusCode = 200;
-      res.setHeader('Content-Type', b.type || 'application/octet-stream');
+      // Seuls les médias sûrs s'affichent dans la page ; tout le reste (HTML, SVG, scripts…) est téléchargé.
+      const type = String(b.type || '').toLowerCase();
+      const affichable = /^(image\/(png|jpe?g|gif|webp|avif)|video\/(mp4|webm|quicktime)|audio\/(mpeg|mp4|ogg|wav|webm|x-m4a)|application\/pdf)$/.test(type);
+      res.setHeader('Content-Type', affichable ? type : 'application/octet-stream');
+      if (!affichable) res.setHeader('Content-Disposition', 'attachment');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
       res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
       return res.end(Buffer.from(b.data.buffer ?? b.data));
     }
@@ -332,7 +365,8 @@ export default async function handler(req: any, res: any) {
       return send(res, 200, { have: have.map(h => String(h._id).split(':').slice(1).join(':')) });
     }
     if (x === 'blob' && method === 'PUT') {
-      const { id, type, data } = await readBody(req);
+      const { id, type: brut, data } = await readBody(req);
+      const type = typeof brut === 'string' ? brut.slice(0, 100) : 'application/octet-stream';
       await col(d, 'blobs').updateOne({ _id: `${u.id}:${id}` as any }, { $set: { owner: u.id, type, data: Buffer.from(data, 'base64') } }, { upsert: true });
       return send(res, 200, { ok: true });
     }
