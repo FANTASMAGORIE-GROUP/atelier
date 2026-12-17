@@ -27,12 +27,21 @@ function db(): Promise<Db> {
   }).catch(e => { dbp = null; throw e; });
   return dbp;
 }
-const secret = () => new TextEncoder().encode(process.env.SESSION_SECRET || 'dev-only-secret-change-me');
+// Clé de session : obligatoire en ligne (32 caractères au moins). Aucune clé de secours en production :
+// sans elle, personne ne peut se connecter (refus par défaut) plutôt que n'importe qui puisse fabriquer une session.
+const secret = () => {
+  const k = process.env.SESSION_SECRET || '';
+  if (k.length >= 32) return new TextEncoder().encode(k);
+  if (process.env.VERCEL || process.env.NODE_ENV === 'production') throw new Error('SESSION_SECRET manquante ou trop courte');
+  return new TextEncoder().encode('dev-local-uniquement-' + 'x'.repeat(32));
+};
 const gclient = new OAuth2Client();
-// Comptes autorisés (variable ALLOWED_EMAILS, séparés par des virgules) ; vide = tout le monde
+// Comptes autorisés (variable ALLOWED_EMAILS, séparés par des virgules).
+// Refus par défaut : en ligne, une liste vide ne laisse entrer personne (un champ vide ne veut jamais dire « tout »).
 const isAllowed = (address: string) => {
   const list = (process.env.ALLOWED_EMAILS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
-  return !list.length || list.includes(address.toLowerCase());
+  if (!list.length) return !(process.env.VERCEL || process.env.NODE_ENV === 'production');
+  return list.includes(address.toLowerCase());
 };
 
 type User = { id: string; email: string; name: string; picture?: string };
@@ -260,17 +269,27 @@ export default async function handler(req: any, res: any) {
       try {
         const target = new URL(url.searchParams.get('u') || '');
         if (!/^https?:$/.test(target.protocol)) return send(res, 400, {});
+        // Chaque adresse (y compris après une redirection) est vérifiée : jamais d'appel vers le réseau interne.
         const { lookup } = await import('dns/promises');
-        const ip = (await lookup(target.hostname)).address;
-        if (/^(10\.|127\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1|f[cd])/i.test(ip)) return send(res, 400, {});
-        const r = await fetch(target.href, { redirect: 'follow', signal: AbortSignal.timeout(6000), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Twitterbot/1.0)', 'Accept-Language': 'fr,en;q=0.8' } });
+        const interne = /^(10\.|127\.|0\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::|f[cde]|::ffff:(10|127|169\.254|192\.168)\.)/i;
+        let cible = target, r: Response | null = null;
+        for (let saut = 0; saut < 4; saut++) {
+          if (!/^https?:$/.test(cible.protocol)) return send(res, 400, {});
+          const adresses = await lookup(cible.hostname, { all: true });
+          if (!adresses.length || adresses.some(a => interne.test(a.address))) return send(res, 400, {});
+          r = await fetch(cible.href, { redirect: 'manual', signal: AbortSignal.timeout(6000), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Twitterbot/1.0)', 'Accept-Language': 'fr,en;q=0.8' } });
+          const suite = r.status >= 300 && r.status < 400 ? r.headers.get('location') : null;
+          if (!suite) break;
+          cible = new URL(suite, cible.href); r = null;
+        }
+        if (!r) return send(res, 200, {});
         const html = (await r.text()).slice(0, 400_000);
         const meta = (k: string) => {
           const m = html.match(new RegExp(`<meta[^>]+(?:property|name)=["']${k}["'][^>]*content=["']([^"']*)["']`, 'i')) || html.match(new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]*(?:property|name)=["']${k}["']`, 'i'));
           return m ? m[1].replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'") : '';
         };
         let image = meta('og:image') || meta('twitter:image');
-        if (image) { try { image = new URL(image, target.href).href; } catch { image = ''; } }
+        if (image) { try { image = new URL(image, cible.href).href; } catch { image = ''; } }
         const title = meta('og:title') || meta('twitter:title') || (html.match(/<title[^>]*>([^<]*)/i)?.[1] || '').trim();
         return send(res, 200, { title, description: meta('og:description') || meta('description'), image });
       } catch { return send(res, 200, {}); }
